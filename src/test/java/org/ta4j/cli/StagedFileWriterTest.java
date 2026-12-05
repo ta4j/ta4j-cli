@@ -23,6 +23,18 @@ class StagedFileWriterTest {
     Path tempDir;
 
     @Test
+    public void newPosixResultUsesNormalCreationPermissions() throws Exception {
+        assumeTrue(Files.getFileStore(tempDir).supportsFileAttributeView("posix"));
+        Path reference = Files.createFile(tempDir.resolve("ordinary"));
+        Path output = tempDir.resolve("result.json");
+
+        StagedFileWriter.writeString(output, "complete");
+
+        assertThat(Files.getPosixFilePermissions(output)).isEqualTo(Files.getPosixFilePermissions(reference));
+        assertThat(Files.readString(output)).isEqualTo("complete");
+    }
+
+    @Test
     public void failureWhileWritingKeepsPreviousBytesAndRemovesThePartialFile() throws Exception {
         Path target = tempDir.resolve("result.json");
         Files.writeString(target, "previous");

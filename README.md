@@ -179,6 +179,9 @@ cat fixtures/AAPL-PT1D-20130102_20131231.csv | java -jar target/ta4j-cli-1.0.0-S
 - Monte Carlo drawdown criteria are bounded before any command runs: simulations × sampled bars across every scored result (each backtest, fold and holdout, plus sweep ranking) must not exceed 100,000,000.
 - `--output`: JSON file path. When omitted, JSON is written to stdout.
 - `--chart`: optional JPEG output path for a trading chart artifact.
+
+Regular-file outputs are published one file at a time. A cancelled run can leave a previous result in place; check the exit code before consuming it. A failed replacement does not truncate the previous result. Pipes and devices stream directly and cannot be rolled back.
+
 - `--progress`: emit bounded progress messages (`completed/total` where known, always including the final count) to stderr. With `--error-format JSON`, each progress message is instead a one-line JSON object such as `{"event":"progress","command":"strategy sweep","completed":25,"total":40}` (`total` is omitted when unknown).
 - Logging: operational diagnostics are written to stderr; stdout carries only the JSON command response.
 - `--reproducible`: omit volatile `run` metadata.
