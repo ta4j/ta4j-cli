@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.ta4j.core.AnalysisCriterion;
 import org.ta4j.core.BarSeries;
+import org.ta4j.core.backtest.BarSeriesManager;
 import org.ta4j.core.BaseStrategy;
 import org.ta4j.core.Position;
 import org.ta4j.core.Strategy;
@@ -21,6 +22,8 @@ import org.ta4j.core.TradingRecord;
 import org.ta4j.core.analysis.frequency.SamplingFrequency;
 import org.ta4j.core.criteria.Annualization;
 import org.ta4j.core.criteria.Statistics;
+import org.ta4j.core.indicators.averages.SMAIndicator;
+import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
 import org.ta4j.core.criteria.drawdown.MonteCarloMaximumDrawdownCriterion;
 import org.ta4j.core.criteria.SharpeRatioCriterion;
 import org.ta4j.core.criteria.pnl.GrossReturnCriterion;
@@ -29,6 +32,8 @@ import org.ta4j.core.indicators.RSIIndicator;
 import org.ta4j.core.num.Num;
 import org.ta4j.core.rules.AbstractRule;
 import org.ta4j.core.rules.JustOnceRule;
+import org.ta4j.core.rules.CrossedDownIndicatorRule;
+import org.ta4j.core.rules.CrossedUpIndicatorRule;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -43,6 +48,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -232,6 +238,37 @@ class Ta4jCliTest {
                 .isEqualTo(outputFile.toAbsolutePath().normalize().toString());
         assertThat(artifacts.get("chartFile").getAsString())
                 .isEqualTo(chartFile.toAbsolutePath().normalize().toString());
+    }
+
+    @Test
+    public void backtestCriterionValuesMatchTheDirectTa4jApi() throws Exception {
+        Path dataFile = copyResource("AAPL-PT1D-20130102_20131231.csv");
+        BarSeries series = CliSupport.loadSeries(dataFile.toString(), null, InputStream.nullInputStream(), null, null,
+                null);
+        ClosePriceIndicator closePrice = new ClosePriceIndicator(series);
+        SMAIndicator fast = new SMAIndicator(closePrice, 7);
+        SMAIndicator slow = new SMAIndicator(closePrice, 21);
+        BaseStrategy direct = new BaseStrategy("direct-sma-7-21", new CrossedUpIndicatorRule(fast, slow),
+                new CrossedDownIndicatorRule(fast, slow));
+        direct.setUnstableBars(21);
+        TradingRecord expectedRecord = new BarSeriesManager(series).run(direct);
+        Path strategyJsonFile = writeSerializedStrategy("direct-strategy.json", direct);
+        Path outputFile = tempDir.resolve("parity.json");
+
+        int exitCode = runCli("strategy", "backtest", "--data-file", dataFile.toString(), "--strategy-json-file",
+                strategyJsonFile.toString(), "--criteria",
+                NetProfitCriterion.class.getName() + "," + GrossReturnCriterion.class.getName(), "--output",
+                outputFile.toString());
+
+        assertThat(exitCode).isZero();
+        assertThat(expectedRecord.getPositionCount()).isPositive();
+        JsonObject statement = result(readJson(outputFile)).getAsJsonObject("statement");
+        assertThat(statement.get("positionCount").getAsInt()).isEqualTo(expectedRecord.getPositionCount());
+        JsonArray criteria = statement.getAsJsonArray("criteria");
+        assertThat(new BigDecimal(criteria.get(0).getAsJsonObject().get("value").getAsString())).isEqualByComparingTo(
+                new BigDecimal(new NetProfitCriterion().calculate(series, expectedRecord).toString()));
+        assertThat(new BigDecimal(criteria.get(1).getAsJsonObject().get("value").getAsString())).isEqualByComparingTo(
+                new BigDecimal(new GrossReturnCriterion().calculate(series, expectedRecord).toString()));
     }
 
     @Test

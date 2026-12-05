@@ -2,13 +2,13 @@
 
 ## Build provenance and compatibility
 
-`1.0.0-SNAPSHOT` uses JDK 25 as its build/quality-tool baseline and exactly `0.29.1-SNAPSHOT` of `ta4j-core` and `ta4j-examples`. That unpublished snapshot is currently an explicit upstream source prerequisite. No older release or GPU execution is qualified here.
+CLI `1.0.0-SNAPSHOT` uses JDK 25 and tests `ta4j-core` and `ta4j-examples` at `0.29.1-SNAPSHOT` from the pinned source commit. A newer snapshot with the same Maven version need not contain the same code. This baseline does not qualify a ta4j release or GPU execution.
 
 For an isolated checkout without installed artifacts:
 
 ```bash
 TA4J_SOURCE_EVIDENCE_FILE=.agents/logs/ta4j-prerequisite-source.txt \
-  bash scripts/install-ta4j-prerequisites.sh --ref <upstream-commit>
+  bash scripts/install-ta4j-prerequisites.sh
 QUIET_BUILD_TIMEOUT_SECONDS=1200 bash scripts/run-full-build-quiet.sh --validate-only
 ```
 
@@ -34,11 +34,11 @@ java -Djava.awt.headless=true -jar target/ta4j-cli-1.0.0-SNAPSHOT-jar-with-depen
 
 `catalog` emits JSON directly to stdout; unlike backtest workflows, it does not accept `--output` or `--reproducible`. Charts are opt-in JPEG files and do not open a display. The CSV and JSON fixtures are fixed owned demo/regression inputs, not live feeds. Keep real input files and output destinations separate; the CLI rejects collisions, including symlink aliases. No CLI command requires the main ta4j repository's dataset paths.
 
-Use stdin explicitly as `--data-file - --data-format csv` or `json`. The CLI remains local-file-first; it is not a broker connection, service daemon, or data downloader. The shared artifact packages have intentionally retained `ta4jexamples.*` names, but no examples runtime artifact is required.
+Use stdin explicitly as `--data-file - --data-format csv` or `json`. The CLI remains local-file-first; it is not a broker connection, service daemon, or data downloader. The executable JAR includes the `ta4jexamples.*` classes it needs from `ta4j-examples`; no separate runtime classpath is required.
 
 ## Automation and failure handling
 
-Use `--error-format JSON` for a single structured error envelope on stderr. Use `--reproducible` on workflows that expose it to omit volatile run metadata. Stdout is reserved for command output; `--output` writes the workflow response to the selected file instead. Do not discard a non-zero exit just because a diagnostic response file exists.
+Use `--error-format JSON` for machine-readable stderr: progress events (when requested) and the error envelope each occupy one line. Use `--reproducible` on workflows that expose it to omit volatile run metadata. With `--output`, the response goes to the selected file instead of stdout. Check the exit status before consuming artifacts: a previously completed file can survive a cancelled rerun, and a chart and its JSON report are not committed as a pair.
 
 - Exit 0: the workflow completed; inspect `status` for an explicitly requested partial result.
 - Exit 2: usage/validation failure, including malformed input and unsupported parameter combinations.
@@ -46,6 +46,8 @@ Use `--error-format JSON` for a single structured error envelope on stderr. Use 
 - Exit 1: execution/software failure, including an all-failed batch or a rejected performance-comparison gate.
 
 Batch execution does not silently ignore invalid input: opt into `--invalid-input skip` only when a partial result is acceptable. An all-failed execution still records available per-member failures and exits non-zero. Bounds on sweep size, forecast work, and performance measurements are part of the CLI contract, not performance promises.
+
+Regular-file outputs are written beside the destination and published with an atomic rename. Use a filesystem that supports atomic replacement. If the process is killed, a `.ta4j-cli-*.partial` file may remain; ignore it and remove it once the process has exited. These guarantees do not apply to stdout, pipes, or devices.
 
 ## Performance comparisons
 

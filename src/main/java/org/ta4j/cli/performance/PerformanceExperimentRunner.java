@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.ta4j.cli.StagedFileWriter;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -103,9 +105,8 @@ public final class PerformanceExperimentRunner {
         root.add("results", results);
 
         String performanceJson = GSON.toJson(root);
-        Files.writeString(outputDir.resolve(PERFORMANCE_FILE), performanceJson + System.lineSeparator(),
-                StandardCharsets.UTF_8);
-        Files.writeString(outputDir.resolve(SUMMARY_FILE), summary(root), StandardCharsets.UTF_8);
+        StagedFileWriter.writeString(outputDir.resolve(PERFORMANCE_FILE), performanceJson + System.lineSeparator());
+        StagedFileWriter.writeString(outputDir.resolve(SUMMARY_FILE), summary(root));
         return new RunArtifacts(outputDir, performanceJson);
     }
 

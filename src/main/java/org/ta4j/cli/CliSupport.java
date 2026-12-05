@@ -113,6 +113,7 @@ import ta4jexamples.charting.workflow.ChartWorkflow;
 import ta4jexamples.datasources.CsvFileBarSeriesDataSource;
 import ta4jexamples.datasources.JsonFileBarSeriesDataSource;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
@@ -235,8 +236,14 @@ final class CliSupport {
             }
             Objects.requireNonNull(input, "input");
             Path temporaryFile = null;
+            Thread cleanupHook = null;
             try {
                 temporaryFile = Files.createTempFile("ta4j-cli-stdin-", "." + normalizedFormat);
+                // finally does not run when the process is terminated mid-read; a scoped
+                // shutdown hook still removes the spool on SIGTERM/SIGINT.
+                File spool = temporaryFile.toFile();
+                cleanupHook = new Thread(spool::delete);
+                Runtime.getRuntime().addShutdownHook(cleanupHook);
                 copyBoundedInput(input, temporaryFile, MAX_DATA_FILE_BYTES);
                 return loadSeriesFile(temporaryFile.toString(), "stdin", timeframeToken, fromDateToken, toDateToken);
             } catch (IOException exception) {
@@ -246,11 +253,16 @@ final class CliSupport {
                     try {
                         Files.deleteIfExists(temporaryFile);
                     } catch (IOException ignored) {
-                        temporaryFile.toFile().deleteOnExit();
+                        // The shutdown hook retries the removal at exit.
+                        cleanupHook = null;
                     }
+                }
+                if (cleanupHook != null) {
+                    Runtime.getRuntime().removeShutdownHook(cleanupHook);
                 }
             }
         }
+
         return loadSeriesFile(dataFile, dataFile, timeframeToken, fromDateToken, toDateToken);
     }
 
@@ -1174,7 +1186,7 @@ final class CliSupport {
         }
     }
 
-    private static Path resolveAliasedTarget(Path path) {
+    static Path resolveAliasedTarget(Path path) {
         Path existing = path.toAbsolutePath().normalize();
         Set<Path> visitedLinks = new LinkedHashSet<>();
         // A dangling symlink leaf still redirects a future write to its target
@@ -1763,7 +1775,7 @@ final class CliSupport {
             out.flush();
             return;
         }
-        Files.writeString(outputPath, json);
+        StagedFileWriter.writeString(outputPath, json);
     }
 
     static Path saveChart(String chartToken, BarSeries series, TradingStatement statement) throws IOException {
@@ -1778,7 +1790,7 @@ final class CliSupport {
         ChartWorkflow workflow = new ChartWorkflow();
         JFreeChart chart = workflow.createTradingRecordChart(series, statement.getStrategy().getName(),
                 statement.getTradingRecord());
-        ChartUtils.saveChartAsJPEG(chartPath.toFile(), chart, 1920, 1080);
+        StagedFileWriter.write(chartPath, file -> ChartUtils.saveChartAsJPEG(file.toFile(), chart, 1920, 1080));
         return chartPath;
     }
 

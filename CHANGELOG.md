@@ -6,7 +6,7 @@
 
 - Standalone `org.ta4j:ta4j-cli:1.0.0-SNAPSHOT` application with an independent Java 25/Maven build and executable dependency-inclusive JAR.
 - Preserved local CSV/JSON strategy backtest, walk-forward, bounded SMA sweep, indicator/rule exploration, forecasting, catalog discovery, completion, and deterministic performance-experiment workflows from ta4j PR #1610.
-- Explicit dependencies on `ta4j-core` and `ta4j-examples` at `0.29.1-SNAPSHOT`, with isolated source-ref bootstrap while those snapshots remain unpublished.
+- Explicit dependencies on `ta4j-core` and `ta4j-examples` at `0.29.1-SNAPSHOT`, bootstrapped from a pinned upstream source revision.
 - Owned regression/demo CSV and JSON fixtures, Maven-native quality checks, Unix/PowerShell quiet gates, and Linux/Windows CI with packaged scalar-workflow smoke coverage.
 
 ### Changed
@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Cancelling a regular-file result write no longer leaves truncated JSON, charts, or performance reports at their requested paths. Files are published individually; a cancelled rerun can leave a previous result in place.
 - Quiet builds and performance comparisons accept empty optional argument lists on stock macOS Bash 3.2.
 - Quiet builds include failing Maven test summaries in their aggregate totals.
 - Under `--error-format JSON`, stderr is now a JSON Lines stream: `--progress` messages are one-line `{"event":"progress",...}` objects, the error envelope is written on a single line, and free-text `--invalid-input skip` warnings are omitted (skipped inputs remain in the response payload). Previously plain-text lines could precede the envelope and make stderr unparseable.
