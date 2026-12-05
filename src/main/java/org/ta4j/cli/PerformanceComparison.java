@@ -189,9 +189,9 @@ final class PerformanceComparison {
         comparison.addProperty("regressionWithinThreshold", regressionWithinThreshold);
         comparison.add("cells", cells);
 
-        Files.writeString(outputDir.resolve(COMPARISON_FILE), GSON.toJson(comparison) + System.lineSeparator(),
-                StandardCharsets.UTF_8);
-        Files.writeString(outputDir.resolve(SUMMARY_FILE), summary(comparison), StandardCharsets.UTF_8);
+        StagedFileWriter.writeString(outputDir.resolve(COMPARISON_FILE),
+                GSON.toJson(comparison) + System.lineSeparator());
+        StagedFileWriter.writeString(outputDir.resolve(SUMMARY_FILE), summary(comparison));
         // Checksum and regression state are reported in the comparison payload
         // and the command response; throwing here would discard the written
         // artifacts and hide which cell regressed from the caller.

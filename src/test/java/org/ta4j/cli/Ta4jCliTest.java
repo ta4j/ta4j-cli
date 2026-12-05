@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.ta4j.core.AnalysisCriterion;
 import org.ta4j.core.BarSeries;
+import org.ta4j.core.backtest.BarSeriesManager;
 import org.ta4j.core.BaseStrategy;
 import org.ta4j.core.Position;
 import org.ta4j.core.Strategy;
@@ -21,6 +22,8 @@ import org.ta4j.core.TradingRecord;
 import org.ta4j.core.analysis.frequency.SamplingFrequency;
 import org.ta4j.core.criteria.Annualization;
 import org.ta4j.core.criteria.Statistics;
+import org.ta4j.core.indicators.averages.SMAIndicator;
+import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
 import org.ta4j.core.criteria.drawdown.MonteCarloMaximumDrawdownCriterion;
 import org.ta4j.core.criteria.SharpeRatioCriterion;
 import org.ta4j.core.criteria.pnl.GrossReturnCriterion;
@@ -29,6 +32,8 @@ import org.ta4j.core.indicators.RSIIndicator;
 import org.ta4j.core.num.Num;
 import org.ta4j.core.rules.AbstractRule;
 import org.ta4j.core.rules.JustOnceRule;
+import org.ta4j.core.rules.CrossedDownIndicatorRule;
+import org.ta4j.core.rules.CrossedUpIndicatorRule;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -43,18 +48,118 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class Ta4jCliTest {
 
+    private static final Duration BOUND = Duration.ofSeconds(60);
+
     @TempDir
     Path tempDir;
+
+    @Test
+    public void terminatingARunningBacktestLeavesNoCompleteLookingArtifactOrChildren() throws Exception {
+        Path jvmTmp = Files.createDirectories(tempDir.resolve("jvm-tmp"));
+        Path artifacts = Files.createDirectories(tempDir.resolve("artifacts"));
+        Path stdoutLog = tempDir.resolve("stdout.log");
+        Path stderrLog = tempDir.resolve("stderr.log");
+        Path output = artifacts.resolve("backtest.json");
+        Path chart = artifacts.resolve("backtest.jpg");
+        String javaBinary = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+        List<String> command = List.of(javaBinary, "-Djava.io.tmpdir=" + jvmTmp, "-Djava.awt.headless=true", "-cp",
+                System.getProperty("java.class.path"), Ta4jCli.class.getName(), "strategy", "backtest", "--data-file",
+                "-", "--data-format", "csv", "--strategy", "SMA(7,21)", "--output", output.toString(), "--chart",
+                chart.toString());
+        Process process = new ProcessBuilder(command).redirectOutput(stdoutLog.toFile())
+                .redirectError(stderrLog.toFile())
+                .start();
+        try {
+            byte[] partialInput = "date,open,high,low,close,volume\n2013-01-02,10,11,9,10.5,100\n"
+                    .getBytes(StandardCharsets.UTF_8);
+            OutputStream stdin = process.getOutputStream();
+            stdin.write(partialInput);
+            stdin.flush();
+            // Stdin stays open, so the command cannot finish: it is blocked mid-read.
+            await("CLI to spool partial stdin", () -> spoolSize(jvmTmp) >= partialInput.length, process);
+
+            List<ProcessHandle> descendants = process.descendants().toList();
+            process.destroy();
+            assertThat(process.waitFor(BOUND.toSeconds(), TimeUnit.SECONDS)).as("process exits after destroy").isTrue();
+
+            assertThat(process.exitValue()).isNotZero();
+            assertThat(descendants).noneMatch(ProcessHandle::isAlive);
+            assertThat(process.descendants()).isEmpty();
+            assertThat(Files.readString(stdoutLog)).isEmpty();
+            assertThat(output).doesNotExist();
+            assertThat(chart).doesNotExist();
+            try (Stream<Path> leftovers = Files.list(artifacts)) {
+                assertThat(leftovers).isEmpty();
+            }
+            if (!System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")) {
+                try (Stream<Path> spool = Files.list(jvmTmp)) {
+                    assertThat(spool.map(path -> path.getFileName().toString()).toList())
+                            .noneMatch(name -> name.startsWith("ta4j-cli-stdin-"));
+                }
+            }
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly().waitFor(BOUND.toSeconds(), TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static long spoolSize(Path directory) {
+        try (Stream<Path> files = Files.list(directory)) {
+            Path spool = files.filter(path -> path.getFileName().toString().startsWith("ta4j-cli-stdin-"))
+                    .findFirst()
+                    .orElse(null);
+            return spool == null ? -1 : Files.size(spool);
+        } catch (IOException exception) {
+            return -1;
+        }
+    }
+
+    private static void await(String description, BooleanSupplier condition, Process process)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + BOUND.toNanos();
+        while (!condition.getAsBoolean()) {
+            assertThat(process.isAlive()).as("process must stay alive while waiting for %s", description).isTrue();
+            assertThat(System.nanoTime()).as("deadline waiting for %s", description).isLessThan(deadline);
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    public void outputToPipedStdoutProducesACompleteBacktest() throws Exception {
+        Path data = copyResource("AAPL-PT1D-20130102_20131231.csv");
+        Path stderr = tempDir.resolve("stderr");
+        Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                System.getProperty("java.class.path"), Ta4jCli.class.getName(), "strategy", "backtest", "--data-file",
+                data.toString(), "--strategy", "SMA(7,21)", "--output", "/dev/stdout", "--chart",
+                tempDir.resolve("chart.jpg").toString()).redirectError(stderr.toFile()).start();
+        try (InputStream pipe = process.getInputStream()) {
+            String output = new String(pipe.readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(process.waitFor()).withFailMessage("%s", Files.readString(stderr)).isZero();
+            assertThat(JsonParser.parseString(output).getAsJsonObject().get("status").getAsString())
+                    .isEqualTo("success");
+        } finally {
+            process.destroyForcibly();
+        }
+    }
 
     @Test
     public void helpUsesProgressiveDisclosure() {
@@ -232,6 +337,37 @@ class Ta4jCliTest {
                 .isEqualTo(outputFile.toAbsolutePath().normalize().toString());
         assertThat(artifacts.get("chartFile").getAsString())
                 .isEqualTo(chartFile.toAbsolutePath().normalize().toString());
+    }
+
+    @Test
+    public void backtestCriterionValuesMatchTheDirectTa4jApi() throws Exception {
+        Path dataFile = copyResource("AAPL-PT1D-20130102_20131231.csv");
+        BarSeries series = CliSupport.loadSeries(dataFile.toString(), null, InputStream.nullInputStream(), null, null,
+                null);
+        ClosePriceIndicator closePrice = new ClosePriceIndicator(series);
+        SMAIndicator fast = new SMAIndicator(closePrice, 7);
+        SMAIndicator slow = new SMAIndicator(closePrice, 21);
+        BaseStrategy direct = new BaseStrategy("direct-sma-7-21", new CrossedUpIndicatorRule(fast, slow),
+                new CrossedDownIndicatorRule(fast, slow));
+        direct.setUnstableBars(21);
+        TradingRecord expectedRecord = new BarSeriesManager(series).run(direct);
+        Path strategyJsonFile = writeSerializedStrategy("direct-strategy.json", direct);
+        Path outputFile = tempDir.resolve("parity.json");
+
+        int exitCode = runCli("strategy", "backtest", "--data-file", dataFile.toString(), "--strategy-json-file",
+                strategyJsonFile.toString(), "--criteria",
+                NetProfitCriterion.class.getName() + "," + GrossReturnCriterion.class.getName(), "--output",
+                outputFile.toString());
+
+        assertThat(exitCode).isZero();
+        assertThat(expectedRecord.getPositionCount()).isPositive();
+        JsonObject statement = result(readJson(outputFile)).getAsJsonObject("statement");
+        assertThat(statement.get("positionCount").getAsInt()).isEqualTo(expectedRecord.getPositionCount());
+        JsonArray criteria = statement.getAsJsonArray("criteria");
+        assertThat(new BigDecimal(criteria.get(0).getAsJsonObject().get("value").getAsString())).isEqualByComparingTo(
+                new BigDecimal(new NetProfitCriterion().calculate(series, expectedRecord).toString()));
+        assertThat(new BigDecimal(criteria.get(1).getAsJsonObject().get("value").getAsString())).isEqualByComparingTo(
+                new BigDecimal(new GrossReturnCriterion().calculate(series, expectedRecord).toString()));
     }
 
     @Test
