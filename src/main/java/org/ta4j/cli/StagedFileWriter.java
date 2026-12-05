@@ -65,16 +65,16 @@ public final class StagedFileWriter {
      * @since 1.0.0
      */
     static void write(Path target, Body body) throws IOException {
-        Path destination = CliSupport.resolveAliasedTarget(target);
-        if (Files.exists(destination)) {
-            if (!Files.isWritable(destination)) {
-                throw new AccessDeniedException(destination.toString());
+        if (Files.exists(target)) {
+            if (!Files.isWritable(target)) {
+                throw new AccessDeniedException(target.toString());
             }
-            if (!Files.isRegularFile(destination)) {
-                body.write(destination);
+            if (!Files.isRegularFile(target)) {
+                body.write(target);
                 return;
             }
         }
+        Path destination = CliSupport.resolveAliasedTarget(target);
         Path staged = Files.createTempFile(destination.resolveSibling("."), ".ta4j-cli-", ".partial");
         try {
             body.write(staged);
