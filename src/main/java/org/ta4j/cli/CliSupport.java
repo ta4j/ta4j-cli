@@ -1173,12 +1173,14 @@ final class CliSupport {
             return true;
         }
         try {
-            if (Files.exists(leftNormalized) && Files.exists(rightNormalized)) {
+            boolean leftExists = Files.exists(leftNormalized);
+            if (leftExists != Files.exists(rightNormalized)) {
+                return false;
+            }
+            if (leftExists) {
                 return Files.isSameFile(leftNormalized, rightNormalized);
             }
-            // When either leaf does not exist yet, follow symlinks in the deepest
-            // existing ancestor so aliases through symlinked parent directories are
-            // still detected before any artifact overwrites another.
+            // Compare future destinations through symlinked parents and dangling links.
             return resolveAliasedTarget(leftNormalized).equals(resolveAliasedTarget(rightNormalized));
         } catch (IOException ex) {
             throw new UncheckedIOException("Could not compare output artifact paths " + left + " and " + right + ".",
