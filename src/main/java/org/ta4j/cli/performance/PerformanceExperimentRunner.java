@@ -69,10 +69,7 @@ public final class PerformanceExperimentRunner {
         PerformanceExperiment experiment = experiment(request.experimentId());
         List<PerformanceScenario> scenarios = selectScenarios(experiment, request.scenarioIds());
         requireBoundedExperimentWork(scenarios.size(), request);
-        Path outputDir = request.outputDir()
-                .orElseGet(() -> defaultOutputDir(experiment.id()))
-                .toAbsolutePath()
-                .normalize();
+        Path outputDir = request.outputDir().orElseGet(() -> defaultOutputDir(experiment.id())).toAbsolutePath();
         Files.createDirectories(outputDir);
 
         Instant startedAt = Instant.now();

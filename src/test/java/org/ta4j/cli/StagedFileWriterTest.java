@@ -99,6 +99,23 @@ class StagedFileWriterTest {
     }
 
     @Test
+    public void missingResultThroughLinkAndParentMatchesFilesystemResolution() throws Exception {
+        Path nested = Files.createDirectories(tempDir.resolve("reports/nested"));
+        Path directoryLink = Files.createSymbolicLink(tempDir.resolve("directory"), nested);
+        Path relative = directoryLink.getFileName().resolve("../daily.json");
+        Path link = Files.createSymbolicLink(tempDir.resolve("latest"), relative);
+        Files.writeString(link, "ordinary");
+        Path expected = link.toRealPath();
+        Files.delete(expected);
+
+        assertThat(CliSupport.sameFile(link, expected)).isTrue();
+        StagedFileWriter.writeString(link, "staged");
+
+        assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(Files.readString(expected)).isEqualTo("staged");
+    }
+
+    @Test
     public void existingDirectoriesAreNotReplacedAndTheWriteErrorSurfaces() throws Exception {
         Path directory = Files.createDirectories(tempDir.resolve("a-directory"));
 

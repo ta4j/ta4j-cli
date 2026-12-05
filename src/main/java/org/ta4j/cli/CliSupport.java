@@ -272,7 +272,7 @@ final class CliSupport {
      */
     private static BarSeries loadSeriesFile(String dataFile, String source, String timeframeToken, String fromDateToken,
             String toDateToken) {
-        String normalizedPath = Path.of(dataFile).toAbsolutePath().normalize().toString();
+        String normalizedPath = resolveAliasedTarget(Path.of(dataFile)).toString();
         BarSeries loadedSeries;
         String lowerCasePath = dataFile.toLowerCase(Locale.ROOT);
         boolean csv = lowerCasePath.endsWith(".csv");
@@ -1167,21 +1167,10 @@ final class CliSupport {
     }
 
     static boolean sameFile(Path left, Path right) {
-        Path leftNormalized = left.toAbsolutePath().normalize();
-        Path rightNormalized = right.toAbsolutePath().normalize();
-        if (leftNormalized.equals(rightNormalized)) {
-            return true;
-        }
+        Path a = Files.exists(left) ? left : resolveAliasedTarget(left);
+        Path b = Files.exists(right) ? right : resolveAliasedTarget(right);
         try {
-            boolean leftExists = Files.exists(leftNormalized);
-            if (leftExists != Files.exists(rightNormalized)) {
-                return false;
-            }
-            if (leftExists) {
-                return Files.isSameFile(leftNormalized, rightNormalized);
-            }
-            // Compare future destinations through symlinked parents and dangling links.
-            return resolveAliasedTarget(leftNormalized).equals(resolveAliasedTarget(rightNormalized));
+            return a.equals(b) || (Files.exists(a) && Files.exists(b) && Files.isSameFile(a, b));
         } catch (IOException ex) {
             throw new UncheckedIOException("Could not compare output artifact paths " + left + " and " + right + ".",
                     ex);
@@ -1189,46 +1178,39 @@ final class CliSupport {
     }
 
     static Path resolveAliasedTarget(Path path) {
-        Path existing = path.toAbsolutePath().normalize();
-        Set<Path> visitedLinks = new LinkedHashSet<>();
-        // A dangling symlink leaf still redirects a future write to its target
-        // path, so resolve link leaves even when the target does not exist yet.
-        while (existing != null && !Files.exists(existing) && Files.isSymbolicLink(existing)) {
-            if (!visitedLinks.add(existing)) {
-                throw new IllegalArgumentException("Symbolic-link cycle in output artifact path " + path + ".");
-            }
-            Path target;
-            try {
-                target = Files.readSymbolicLink(existing);
-            } catch (IOException ex) {
-                throw new UncheckedIOException("Could not resolve output artifact path " + path + ".", ex);
-            }
-            Path parent = existing.getParent();
-            existing = (target.isAbsolute() || parent == null ? target : parent.resolve(target)).toAbsolutePath()
-                    .normalize();
-        }
+        Path prefix = path.toAbsolutePath();
         ArrayDeque<Path> missing = new ArrayDeque<>();
-        while (existing != null && !Files.exists(existing)) {
-            Path name = existing.getFileName();
-            if (name == null) {
-                return path;
-            }
-            missing.addFirst(name);
-            existing = existing.getParent();
-        }
-        if (existing == null) {
-            return path;
-        }
-        Path resolved;
+        Set<Path> visitedLinks = new LinkedHashSet<>();
         try {
-            resolved = existing.toRealPath();
+            while (!Files.exists(prefix)) {
+                Path parent = prefix.getParent();
+                Path name = prefix.getFileName();
+                if (parent == null || name == null) {
+                    throw new IOException("No accessible ancestor for " + path);
+                }
+                if (Files.isSymbolicLink(prefix)) {
+                    Path realParent = parent.toRealPath();
+                    if (!visitedLinks.add(realParent.resolve(name))) {
+                        throw new IllegalArgumentException("Symbolic-link cycle in output artifact path " + path + ".");
+                    }
+                    prefix = realParent.resolve(Files.readSymbolicLink(prefix));
+                } else {
+                    if ("..".equals(name.toString())) {
+                        throw new IllegalArgumentException("Cannot traverse an unavailable directory in " + path);
+                    }
+                    missing.addFirst(name);
+                    prefix = parent;
+                }
+            }
+            // Resolve links in the existing prefix before processing any missing suffix.
+            Path resolved = prefix.toRealPath();
+            for (Path name : missing) {
+                resolved = resolved.resolve(name);
+            }
+            return resolved.normalize();
         } catch (IOException ex) {
-            throw new UncheckedIOException("Could not resolve output artifact path " + path + ".", ex);
+            throw new UncheckedIOException("Could not resolve artifact path " + path + ".", ex);
         }
-        for (Path name : missing) {
-            resolved = resolved.resolve(name);
-        }
-        return resolved;
     }
 
     static ResolvedIndicator resolveIndicator(String indicatorJson, String indicatorJsonFile, BarSeries series) {
@@ -1763,7 +1745,7 @@ final class CliSupport {
         if (outputToken == null || outputToken.isBlank()) {
             return null;
         }
-        Path outputPath = Path.of(outputToken).toAbsolutePath().normalize();
+        Path outputPath = Path.of(outputToken).toAbsolutePath();
         Path outputParent = outputPath.getParent();
         if (outputParent != null) {
             Files.createDirectories(outputParent);
@@ -1784,7 +1766,7 @@ final class CliSupport {
         if (chartToken == null || chartToken.isBlank()) {
             return null;
         }
-        Path chartPath = Path.of(chartToken).toAbsolutePath().normalize();
+        Path chartPath = Path.of(chartToken).toAbsolutePath();
         Path chartParent = chartPath.getParent();
         if (chartParent != null) {
             Files.createDirectories(chartParent);
@@ -1912,8 +1894,7 @@ final class CliSupport {
         }
         Map<String, Object> run = linkedMap();
         run.put("generatedAtUtc", Instant.now().toString());
-        run.put("resolvedDataFile",
-                "-".equals(dataFile) ? null : Path.of(dataFile).toAbsolutePath().normalize().toString());
+        run.put("resolvedDataFile", "-".equals(dataFile) ? null : Path.of(dataFile).toAbsolutePath().toString());
         Map<String, Object> artifacts = linkedMap();
         artifacts.put("outputFile", outputPath == null ? null : outputPath.toString());
         artifacts.put("chartFile", chartPath == null ? null : chartPath.toString());

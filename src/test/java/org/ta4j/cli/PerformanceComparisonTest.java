@@ -445,8 +445,16 @@ class PerformanceComparisonTest {
         Files.createSymbolicLink(symlinkAlias, baseDir);
         Path outputDir = tempDir.resolve("comparison");
 
-        for (Path candidateDir : List.of(baseDir, tempDir.resolve("other").resolve("..").resolve("base"),
-                symlinkAlias)) {
+        Path other = tempDir.resolve("other");
+        Path viaParent = other.resolve("..").resolve("base");
+        if (!Files.exists(viaParent)) {
+            IllegalArgumentException unavailable = assertThrows(IllegalArgumentException.class,
+                    () -> PerformanceComparison.compare(baseDir, viaParent, outputDir, 5d));
+            assertTrue(unavailable.getMessage().contains("unavailable directory"));
+        }
+
+        Files.createDirectory(other);
+        for (Path candidateDir : List.of(baseDir, viaParent, symlinkAlias)) {
             IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
                     () -> PerformanceComparison.compare(baseDir, candidateDir, outputDir, 5d));
 

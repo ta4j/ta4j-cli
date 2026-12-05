@@ -215,11 +215,9 @@ final class CliCommands {
             PerformanceExperimentRunner.RunArtifacts artifacts = PerformanceExperimentRunner.run(request);
             Map<String, Object> response = CliSupport.buildResponse("performance run");
             Map<String, Object> result = CliSupport.result(response);
-            result.put("outputDir", artifacts.outputDir().toAbsolutePath().normalize().toString());
-            result.put("performanceFile",
-                    artifacts.outputDir().resolve("performance.json").toAbsolutePath().normalize().toString());
-            result.put("summaryFile",
-                    artifacts.outputDir().resolve("summary.md").toAbsolutePath().normalize().toString());
+            result.put("outputDir", artifacts.outputDir().toString());
+            result.put("performanceFile", artifacts.outputDir().resolve("performance.json").toString());
+            result.put("summaryFile", artifacts.outputDir().resolve("summary.md").toString());
             out().println(CliSupport.toJson(response));
             return 0;
         }
@@ -248,9 +246,10 @@ final class CliCommands {
             JsonObject comparison = PerformanceComparison.compare(baseDir, candidateDir, outputDir, maxRegressionPct);
             Map<String, Object> response = CliSupport.buildResponse("performance compare");
             Map<String, Object> result = CliSupport.result(response);
-            result.put("outputDir", outputDir.toAbsolutePath().normalize().toString());
-            result.put("comparisonFile", outputDir.resolve("comparison.json").toAbsolutePath().normalize().toString());
-            result.put("summaryFile", outputDir.resolve("summary.md").toAbsolutePath().normalize().toString());
+            Path absoluteOutput = outputDir.toAbsolutePath();
+            result.put("outputDir", absoluteOutput.toString());
+            result.put("comparisonFile", absoluteOutput.resolve("comparison.json").toString());
+            result.put("summaryFile", absoluteOutput.resolve("summary.md").toString());
             result.put("comparison", comparison);
             boolean gatePassed = comparison.get("regressionWithinThreshold").getAsBoolean()
                     && comparison.get("checksumMatch").getAsBoolean();
