@@ -47,7 +47,7 @@ Use `--error-format JSON` for machine-readable stderr: progress events (when req
 
 Batch execution does not silently ignore invalid input: opt into `--invalid-input skip` only when a partial result is acceptable. An all-failed execution still records available per-member failures and exits non-zero. Bounds on sweep size, forecast work, and performance measurements are part of the CLI contract, not performance promises.
 
-Regular-file outputs are written beside the destination and published with an atomic rename. Use a filesystem that supports atomic replacement. If the process is killed, a `.ta4j-cli-*.partial` file may remain; ignore it and remove it once the process has exited. These guarantees do not apply to stdout, pipes, or devices.
+Regular-file outputs are staged beside the destination and published with an atomic rename. If the process is killed, a `.ta4j-cli-*` staging file or directory may remain; ignore it and remove it once the process has exited. On Linux, install `getfacl` and `setfacl` (the `acl` package) if you replace write-only files with extended ACLs. If access controls cannot be preserved, the command fails without replacing the old result. These guarantees do not apply to stdout, pipes, or devices.
 
 ## Performance comparisons
 

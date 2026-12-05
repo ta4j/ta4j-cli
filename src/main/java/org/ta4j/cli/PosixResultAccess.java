@@ -29,13 +29,11 @@ import java.util.regex.Pattern;
  * bits, file capabilities and other extended attributes are never transferred.
  *
  * <p>
- * Supported platforms are Linux (GNU {@code cp}, built with ACL support) and
- * macOS ({@code ls -e} and {@code chmod -E/-N}). Everything else, an existing
- * file with special mode bits, and any step that cannot be completed without
- * extra privilege fails with an {@link IOException}; the staged file is then
- * left for the caller to discard. Linux ACL equality is not independently
- * verified (no {@code getfacl} dependency); it relies on {@code cp} failing
- * when an ACL cannot be copied.
+ * Supported platforms are Linux (ACL-aware GNU coreutils; {@code getfacl} and
+ * {@code setfacl} for unreadable files with extended ACLs) and macOS
+ * ({@code ls -e} and {@code chmod -E/-N}). An unsupported platform, special
+ * mode bits, or insufficient privilege cause an {@link IOException} before
+ * publication.
  *
  * @since 1.0.0
  */
@@ -104,11 +102,25 @@ final class PosixResultAccess {
         if (mac) {
             copyMacAcl(existing, staged);
             Files.setPosixFilePermissions(staged, before.permissions());
-        } else {
-            // GNU cp copies mode together with the access ACL; no content, no xattrs.
+        } else if (Files.isReadable(existing)) {
             run(null, "/bin/cp", "--attributes-only", "--preserve=mode", "--", existing.toString(), staged.toString());
+        } else {
+            copyWriteOnlyAccess(existing, staged, before);
         }
         verify(existing, staged, mode);
+    }
+
+    private static void copyWriteOnlyAccess(Path existing, Path staged, PosixFileAttributes before) throws IOException {
+        String listing = new String(
+                run(null, "/bin/ls", "-ldn", "--quoting-style=escape", "--", existing.toString(), staged.toString()),
+                StandardCharsets.UTF_8);
+        List<String> entries = listing.lines().toList();
+        if (entries.size() == 2 && entries.stream().allMatch(line -> line.matches("^-.{9}[ .].*"))) {
+            Files.setPosixFilePermissions(staged, before.permissions());
+        } else {
+            byte[] acl = run(null, "/usr/bin/getfacl", "-cpn", "--", existing.toString());
+            run(acl, "/usr/bin/setfacl", "--no-mask", "--set-file=-", "--", staged.toString());
+        }
     }
 
     private static void copyMacAcl(Path existing, Path staged) throws IOException {

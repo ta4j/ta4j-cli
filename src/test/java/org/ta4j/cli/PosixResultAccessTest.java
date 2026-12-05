@@ -66,6 +66,20 @@ class PosixResultAccessTest {
     }
 
     @Test
+    public void replacesOwnerWriteOnlyResultWithoutReadingIt() throws Exception {
+        assumePosix();
+        Path result = Files.writeString(tempDir.resolve("write-only"), "old");
+        Files.setPosixFilePermissions(result, PosixFilePermissions.fromString("-w-------"));
+        assumeTrue(!Files.isReadable(result), "requires an unprivileged owner");
+
+        StagedFileWriter.writeString(result, "new");
+
+        assertThat(mode(result)).isEqualTo(0200);
+        Files.setPosixFilePermissions(result, PosixFilePermissions.fromString("r--------"));
+        assertThat(Files.readString(result)).isEqualTo("new");
+    }
+
+    @Test
     public void replacementKeepsAcl() throws Exception {
         assumePosix();
         Path result = tempDir.resolve("result.json");
